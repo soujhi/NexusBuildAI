@@ -40,29 +40,30 @@ def create_project():
     
     total_floor_area = area * floors
     
+    excavated_days = max(1, round(project_duration * 0.03))
+    
     # 🏗️ AI Engine: Tasks config with work units and productivity
-    # Productivity values as per user requirement (Gangs: 1 skilled + 1 helper)
     tasks_config = [
-        # Phase, Name, WorkUnits, UnitType, GangType, Productivity(Units/Day/Gang)
-        (1, "Design & Approvals", 1, "Project", "Team", 0.05),
+        # Phase, Name, WorkUnits, UnitType, GangType, Productivity, FIXED_DURATION (Optional)
+        (1, "Design & Approvals", 1, "Project", "Team", 0.05, None),
         
-        (2, "Excavation", area * 1.5, "m3", "Gangs", 15), 
-        (2, "Foundation concrete", area, "m2", "Gangs", 8),
+        (2, "Excavation", area * 1.5, "m3", "Gangs", 15, excavated_days), 
+        (2, "Foundation concrete", area, "m2", "Gangs", 8, None),
     ]
     
     # Structural Slabs per floor
     for f in range(1, floors + 1):
-        tasks_config.append((3, f"Floor {f} Slab Shuttering", area, "m2", "Carpenters", 10))
+        tasks_config.append((3, f"Floor {f} SLAB CASTING", area, "m2", "Carpenters", 10, None))
     
     tasks_config.extend([
-        (4, "Internal Brickwork", total_floor_area * 0.4, "m3", "Masons", 1.25),
-        (4, "Plastering Work", total_floor_area * 2, "m2", "Masons", 10),
+        (4, "Internal Brickwork", total_floor_area * 0.4, "m3", "Masons", 1.25, None),
+        (4, "Plastering Work", total_floor_area * 2, "m2", "Masons", 10, None),
         
-        (5, "Electrical wiring", total_floor_area / 20, "rooms", "Electricians", 3),
-        (5, "Plumbing & Drainage", total_floor_area / 20, "rooms", "Plumbers", 2),
+        (5, "Electrical wiring", total_floor_area / 20, "rooms", "Electricians", 3, None),
+        (5, "Plumbing & Drainage", total_floor_area / 20, "rooms", "Plumbers", 2, None),
         
-        (6, "Flooring", total_floor_area, "m2", "Masons", 12),
-        (6, "Painting", total_floor_area * 3, "m2", "Painters", 12)
+        (6, "Flooring", total_floor_area, "m2", "Masons", 12, None),
+        (6, "Painting", total_floor_area * 3, "m2", "Painters", 12, None)
     ])
     
     tasks = []
@@ -79,12 +80,12 @@ def create_project():
     total_gangs_sum = 0
     assigned_tasks = []
     
-    for priority, name, units, unit_type, gang_name, prod in tasks_config:
+    for priority, name, units, unit_type, gang_name, prod, fixed_dur in tasks_config:
         phase_days = max(1, round(project_duration * phase_weights[priority]))
         
         # Calculate portion of phase days for this specific task
         tasks_in_phase = len([t for t in tasks_config if t[0] == priority])
-        duration = max(1, round(phase_days / tasks_in_phase))
+        duration = fixed_dur if fixed_dur else max(1, round(phase_days / tasks_in_phase))
         
         # 🧠 AI Calculation: Labour Gangs per Day = Units / (Productivity * Duration)
         # This solves: Work = Units = Gangs * Prod * Days
@@ -119,7 +120,8 @@ def create_project():
     new_project["tasks"] = assigned_tasks
     
     new_project["id"] = data["projects"][-1]["id"] + 1 if data["projects"] else 1
-    new_project["name"] = new_project.get("name", f"AI Project #{new_project['id']}")
+    # Use user provided name if exists, fallback to AI Project #
+    new_project["name"] = new_project.get("name") or f"AI Project #{new_project['id']}"
     
     new_project["created_at"] = start_date.strftime("%Y-%m-%d %H:%M:%S")
     new_project["status"] = "Active"
@@ -153,30 +155,54 @@ def update_task(project_id, task_id):
         else:
             task["status"] = "Pending"
     
-    # 🔄 Smart Rescheduling: shifts ONLY future unfinished tasks if delayed
+    # 🔄 Smart Rescheduling: Absorbs delay by REDUCING the no of days in future tasks (Timeline Crashing)
     if delay_days > 0 and task["status"] != "Completed":
         task["status"] = "Delayed"
         task_index = project["tasks"].index(task)
         
-        # Extend current task end date
-        current_end = datetime.strptime(task["end_date"], "%Y-%m-%d")
-        new_end = current_end + timedelta(days=delay_days)
-        task["end_date"] = new_end.strftime("%Y-%m-%d")
+        # Handle delay for current task (Extend end date & duration)
+        current_end_date = datetime.strptime(task["end_date"], "%Y-%m-%d")
+        new_end_date = current_end_date + timedelta(days=delay_days)
+        task["end_date"] = new_end_date.strftime("%Y-%m-%d")
         task["duration"] = int(task["duration"]) + delay_days
         
-        # Shift all dependent unfinished future tasks forward
-        shift_date = new_end
+        # Squeeze (Compress) the remaining timeline
+        remaining_delay_to_absorb = delay_days
+        current_ref_date = new_end_date
+        
         for i in range(task_index + 1, len(project["tasks"])):
-            next_task = project["tasks"][i]
+            next_t = project["tasks"][i]
             
-            # Do NOT shift completed tasks
-            if next_task.get("status") == "Completed" or next_task.get("progress") == 100:
+            # Skip completed tasks
+            if next_t.get("status") == "Completed":
+                # If a task is completed, we can't compress it. Start of next task will be end of this one.
+                # but we still need to continue tracking the timeline.
+                current_ref_date = datetime.strptime(next_t["end_date"], "%Y-%m-%d")
                 continue
-                
-            next_task["start_date"] = shift_date.strftime("%Y-%m-%d")
-            next_duration = int(next_task["duration"])
-            shift_date += timedelta(days=next_duration)
-            next_task["end_date"] = shift_date.strftime("%Y-%m-%d")
+            
+            # Shift only the start date to the current end of previous task
+            next_t["start_date"] = current_ref_date.strftime("%Y-%m-%d")
+            
+            # Reduce duration from future tasks to keep total timeline intact
+            old_end_date = datetime.strptime(next_t["end_date"], "%Y-%m-%d")
+            
+            # Logic: We keep the original 'end_date' of the next task if possible to avoid shift.
+            # However, if the current delay pushes us past the next task's end date, 
+            # we squeeze that task to its minimum (1 day) and carry the rest of the squeeze to the task after that.
+            
+            new_duration_days = (old_end_date - current_ref_date).days
+            
+            if new_duration_days < 1:
+                # Task is fully squeezed to 1 day. Further delay must be absorbed by future tasks.
+                next_t["duration"] = 1
+                next_end = current_ref_date + timedelta(days=1)
+                next_t["end_date"] = next_end.strftime("%Y-%m-%d")
+                current_ref_date = next_end
+            else:
+                # Task can absorb some or all of the delay
+                next_t["duration"] = new_duration_days
+                next_t["end_date"] = old_end_date.strftime("%Y-%m-%d")
+                current_ref_date = old_end_date
             
     # Update overarching project status if all tasks completed
     all_completed = all(t["status"] == "Completed" for t in project["tasks"])

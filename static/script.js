@@ -83,25 +83,27 @@ document.addEventListener('DOMContentLoaded', () => {
             e.preventDefault();
             console.log('Form submission started');
             
+            const nameInput = document.getElementById('project-name');
             const durationInput = document.getElementById('project-duration');
             const floorsInput = document.getElementById('project-floors');
             const areaInput = document.getElementById('project-area');
             
-            if (!durationInput || !floorsInput || !areaInput) {
+            if (!nameInput || !durationInput || !floorsInput || !areaInput) {
                 console.error('Missing form inputs');
                 return;
             }
 
+            const name = nameInput.value;
             const duration = parseInt(durationInput.value);
             const floors = parseInt(floorsInput.value);
             const area = parseInt(areaInput.value);
 
-            if (isNaN(duration) || isNaN(floors) || isNaN(area)) {
-                alert('Please provide valid inputs for Duration, Floors, and Area.');
+            if (!name || isNaN(duration) || isNaN(floors) || isNaN(area)) {
+                alert('Please provide valid Name, Duration, Floors, and Area.');
                 return;
             }
 
-            const projectData = { duration, floors, area };
+            const projectData = { name, duration, floors, area };
             const btn = document.getElementById('generate-plan-btn');
             const originalText = btn ? btn.innerHTML : '';
             
